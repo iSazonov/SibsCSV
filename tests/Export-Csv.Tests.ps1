@@ -1,6 +1,19 @@
 # Copyright (c) Microsoft Corporation.
 # Licensed under the MIT License.
 
+if (-not (Test-Path -Path variable:SibsCSVToRun)) {
+    Write-Error "SibsCSVToRun should point to SibsCSV module path or be empty. File $($MyInvocation.MyCommand.Name) is skipped."
+    return
+}
+
+$ModuleNameSpace = "Microsoft.PowerShell.Commands"
+if ($SibsCSVToRun -ne "") {
+    Import-Module $SibsCSVToRun -Force
+    $ModuleNameSpace = "SIBS.PowerShell.CSV"
+} else {
+    Remove-Module SibsCSV -Force -ErrorAction SilentlyContinue
+}
+
 #Import-Module HelpersCommon
 # Tests if the Linux or macOS user is root
 function Test-IsRoot
@@ -37,7 +50,7 @@ Describe "Export-Csv" -Tags "CI" {
     }
 
     It "Should throw if an output file isn't specified" {
-        { $testObject | Export-Csv -ErrorAction Stop } | Should -Throw -ErrorId "CannotSpecifyPathAndLiteralPath,Microsoft.PowerShell.Commands.ExportCsvCommand"
+        { $testObject | Export-Csv -ErrorAction Stop } | Should -Throw -ErrorId "CannotSpecifyPathAndLiteralPath,$($ModuleNameSpace).ExportCsvCommand"
     }
 
     It "Should be a string when exporting via pipe" {
@@ -122,7 +135,7 @@ Describe "Export-Csv" -Tags "CI" {
 
     It "Should not overwrite file with -NoClobber parameter" {
         $P1 | Export-Csv -Path $testCsv
-        { $P2 | Export-Csv -Path $testCsv -NoClobber} | Should -Throw -ErrorId "NoClobber,Microsoft.PowerShell.Commands.ExportCsvCommand"
+        { $P2 | Export-Csv -Path $testCsv -NoClobber} | Should -Throw -ErrorId "NoClobber,$($ModuleNameSpace).ExportCsvCommand"
         $results = Import-Csv -Path $testCsv
 
         $results.P1 | Should -BeExactly "first"
@@ -132,7 +145,7 @@ Describe "Export-Csv" -Tags "CI" {
         $P1 | Export-Csv -Path $testCsv
         Set-ItemProperty -Path $testCsv -Name IsReadOnly -Value $true
 
-        { $P2 | Export-Csv -Path $testCsv } | Should -Throw -ErrorId "FileOpenFailure,Microsoft.PowerShell.Commands.ExportCsvCommand"
+        { $P2 | Export-Csv -Path $testCsv } | Should -Throw -ErrorId "FileOpenFailure,$($ModuleNameSpace).ExportCsvCommand"
         $results = Import-Csv -Path $testCsv
 
         $results.P1 | Should -BeExactly "first"
@@ -174,7 +187,7 @@ Describe "Export-Csv" -Tags "CI" {
 
     It "Should throw when appended property does not exist in existing .csv file" {
         $P1 | Export-Csv -Path $testCsv
-        { $P2 | Export-Csv -Path $testCsv -Append -ErrorAction Stop } | Should -Throw -ErrorId "CannotAppendCsvWithMismatchedPropertyNames,Microsoft.PowerShell.Commands.ExportCsvCommand"
+        { $P2 | Export-Csv -Path $testCsv -Append -ErrorAction Stop } | Should -Throw -ErrorId "CannotAppendCsvWithMismatchedPropertyNames,$($ModuleNameSpace).ExportCsvCommand"
         $results = Import-Csv -Path $testCsv
 
         $results[0].P1 | Should -BeExactly "first"
@@ -197,7 +210,7 @@ Describe "Export-Csv" -Tags "CI" {
     }
 
     It "Should throw when -Append and -NoHeader are specified together" {
-        { $P1 | Export-Csv -Path $testCsv -Append -NoHeader -ErrorAction Stop } | Should -Throw -ErrorId "CannotSpecifyBothAppendAndNoHeader,Microsoft.PowerShell.Commands.ExportCsvCommand"
+        { $P1 | Export-Csv -Path $testCsv -Append -NoHeader -ErrorAction Stop } | Should -Throw -ErrorId "CannotSpecifyBothAppendAndNoHeader,$($ModuleNameSpace).ExportCsvCommand"
     }
 
     It "First line should be #TYPE if -IncludeTypeInformation used and pstypenames object property is empty" {

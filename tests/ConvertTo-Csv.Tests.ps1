@@ -1,9 +1,24 @@
 # Copyright (c) Microsoft Corporation.
 # Licensed under the MIT License.
+
+if (-not (Test-Path -Path variable:SibsCSVToRun)) {
+    Write-Error "SibsCSVToRun should point to SibsCSV module path or be empty. File $($MyInvocation.MyCommand.Name) is skipped."
+    return
+}
+
+$ModuleNameSpace = "Microsoft.PowerShell.Commands"
+if ($SibsCSVToRun -ne "") {
+    Import-Module $SibsCSVToRun -Force
+    $ModuleNameSpace = "SIBS.PowerShell.CSV"
+} else {
+    Remove-Module SibsCSV -Force -ErrorAction SilentlyContinue
+}
+
 Describe "ConvertTo-Csv DRT Unit Tests" -Tags "CI" {
     $inputObject = [pscustomobject]@{ First = 1; Second = 2 }
 
     It "Test convertto-csv with psobject pipelined" {
+        Write-Host (Get-Command ConvertTo-Csv)
         $returnObject = $inputObject | ConvertTo-Csv -IncludeTypeInformation
         $returnObject.Count | Should -Be 3
         $returnObject[0] | Should -BeExactly "#TYPE System.Management.Automation.PSCustomObject"
@@ -98,7 +113,7 @@ Describe "ConvertTo-Csv" -Tags "CI" {
 
     It "Does not support -UseQuotes and -QuoteFields at the same time" {
         { $testObject | ConvertTo-Csv -UseQuotes Always -QuoteFields "TestFieldName" } |
-            Should -Throw -ErrorId "CannotSpecifyQuoteFieldsAndUseQuotes,Microsoft.PowerShell.Commands.ConvertToCsvCommand"
+            Should -Throw -ErrorId "CannotSpecifyQuoteFieldsAndUseQuotes,$($ModuleNameSpace).ConvertToCsvCommand"
     }
 
     Context "QuoteFields parameter" {

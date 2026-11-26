@@ -1,5 +1,17 @@
 # Copyright (c) Microsoft Corporation.
 # Licensed under the MIT License.
+
+if (-not (Test-Path -Path variable:SibsCSVToRun)) {
+    Write-Error "SibsCSVToRun should point to SibsCSV module path or be empty. File $($MyInvocation.MyCommand.Name) is skipped."
+    return
+}
+
+if ($SibsCSVToRun -ne "") {
+    Import-Module $SibsCSVToRun -Force
+} else {
+    Remove-Module SibsCSV -Force -ErrorAction SilentlyContinue
+}
+
 Describe "Import-Csv DRT Unit Tests" -Tags "CI" {
     BeforeAll {
         $fileToGenerate = Join-Path $TestDrive -ChildPath "importCSVTest.csv"
@@ -136,6 +148,9 @@ Describe "Import-Csv File Format Tests" -Tags "CI" {
                 $actual[0].'Column1'  | Should -BeExactly "data1"
                 $actual[0].'Column2'  | Should -BeExactly "1"
                 $actual[0].'Column 3' | Should -BeExactly "A"
+                $actual[3].'Column1'  | Should -BeExactly "da`r`nta4"
+                $actual[3].'Column2'  | Should -BeExactly "4"
+                $actual[3].'Column 3' | Should -BeExactly "D"
             }
 
         }

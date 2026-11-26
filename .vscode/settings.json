@@ -4,18 +4,25 @@
         "bigendianutf",
         "blankspace",
         "blankspaces",
+        "chcp",
         "converttocsv",
+        "Diagnoser",
         "Dont",
+        "errorlevel",
         "exportcsv",
         "NTRAID",
         "Passthru",
         "prevalidated",
         "psadapted",
+        "pscustomobject",
         "psextended",
+        "psobject",
+        "resx",
         "Runspaces",
         "runtests",
         "Sazonov",
         "SYSLIB",
         "Wildcarding"
-    ]
+    ],
+    "dotnet.defaultSolution": "SibsCSV.slnx"
 }

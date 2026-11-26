@@ -1,6 +1,17 @@
 # Copyright (c) Microsoft Corporation.
 # Licensed under the MIT License.
 
+if (-not (Test-Path -Path variable:SibsCSVToRun)) {
+    Write-Error "SibsCSVToRun should point to SibsCSV module path or be empty. File $($MyInvocation.MyCommand.Name) is skipped."
+    return
+}
+
+if ($SibsCSVToRun -ne "") {
+    Import-Module $SibsCSVToRun -Force
+} else {
+    Remove-Module SibsCSV -Force -ErrorAction SilentlyContinue
+}
+
 Describe "ConvertFrom-Csv" -Tags "CI" {
 
     BeforeAll {
