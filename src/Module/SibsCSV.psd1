@@ -4,7 +4,7 @@
 
 @{
 RootModule = 'SibsCSV.dll'
-ModuleVersion = '1.0.0'
+ModuleVersion = '1.0.1'
 CompatiblePSEditions = @("Core")
 GUID = 'f0604aa9-26ba-481b-8c25-136f99468e6d'
 Author = 'I.E.Sazonov'
