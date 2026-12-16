@@ -67,7 +67,7 @@ function Measure-CmdletAllocation {
 }
 
 $report = @(
-    $SibsCSV_Path = "$PSScriptRoot\..\distrib\Module\SibsCSV"
+    $SibsCSV_Path = "$PSScriptRoot\..\..\distrib\Module\SibsCSV"
 
     Write-Progress -Activity "Test run" -Status "Built-in Import-Csv..."
     Measure-CmdletAllocation -Name "Built-in Import-Csv" -CommandBlock {

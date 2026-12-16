@@ -1,5 +1,15 @@
 # Changes in SibsCSV module
 
+## Version 1.1.0
+
+1. Implement CSV parser as a state machine.
+1. Correct path to SibsCVS module in `Measure-CmdletPerf.ps1`.
+1. Breaking change - now we don't support `#` comments in log files. Remove `#` comment in `tests\assets\TestImportCsv_WithHeader.csv`.
+
+## Version 1.0.1
+
+1. Set version to 1.0.1.
+
 ## Version 1.0.0
 
 1. Enable nullability and eliminate all complaints.

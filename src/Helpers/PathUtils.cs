@@ -322,7 +322,7 @@ namespace SIBS.PowerShell.CSV
                     filePaths.AddRange(command.SessionState.Path.GetResolvedProviderPathFromPSPath(filePath, out provider));
                 }
 
-                if (provider.Name != "FileSystem")
+                if (provider.ImplementingType != typeof(Microsoft.PowerShell.Commands.FileSystemProvider))
                 {
                     ReportWrongProviderType(command, provider.Name);
                 }
@@ -346,9 +346,7 @@ namespace SIBS.PowerShell.CSV
 
             if (string.IsNullOrEmpty(path))
             {
-                path =
-                    command.SessionState.Path.GetUnresolvedProviderPathFromPSPath(
-                        filePath, out ProviderInfo provider, out PSDriveInfo drive);
+                path = command.SessionState.Path.GetUnresolvedProviderPathFromPSPath(filePath, out ProviderInfo provider, out PSDriveInfo drive);
                 if (provider.ImplementingType != typeof(Microsoft.PowerShell.Commands.FileSystemProvider))
                 {
                     ReportWrongProviderType(command, provider.Name);

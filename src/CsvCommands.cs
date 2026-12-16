@@ -6,7 +6,9 @@ using System.Collections.ObjectModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Management.Automation;
+using System.Text.RegularExpressions;
 using System.Text;
+using System.Diagnostics;
 
 namespace SIBS.PowerShell.CSV
 {
@@ -341,9 +343,8 @@ namespace SIBS.PowerShell.CSV
                 using (StreamReader streamReader = PathUtils.OpenStreamReader(this, _path, Encoding, _isLiteralPath))
                 {
                     ImportCsvHelper readingHelper = new(this, Delimiter, header: null);
-                    readingHelper.ReadHeader(streamReader);
-                    _preexistingPropertyNames = readingHelper.Header;
 
+                    _preexistingPropertyNames = readingHelper.ReadHeader(streamReader);
                     encodingObject = streamReader.CurrentEncoding;
                 }
 
@@ -852,6 +853,8 @@ namespace SIBS.PowerShell.CSV
         internal void ConvertPropertyNamesCSV(List<string> propertyNames)
         {
             ArgumentNullException.ThrowIfNull(propertyNames);
+            //ArgumentNullException.ThrowIfNull(propertyNames);
+            Debug.Assert(propertyNames is not null);
 
             bool first = true;
 
@@ -914,7 +917,9 @@ namespace SIBS.PowerShell.CSV
         /// <returns></returns>
         internal void ConvertPSObjectToCSV(PSObject mshObject, List<string> propertyNames)
         {
-            ArgumentNullException.ThrowIfNull(propertyNames);
+            //ArgumentNullException.ThrowIfNull(propertyNames);
+            Debug.Assert(propertyNames is not null);
+
 
             bool first = true;
             var dictionary = mshObject.BaseObject as IDictionary;
@@ -993,7 +998,8 @@ namespace SIBS.PowerShell.CSV
         /// <returns>ToString() value.</returns>
         internal static string? GetToStringValueForProperty(PSPropertyInfo property)
         {
-            ArgumentNullException.ThrowIfNull(property);
+            //ArgumentNullException.ThrowIfNull(property);
+            Debug.Assert(property is not null);
 
             string? value = null;
             try
@@ -1085,13 +1091,67 @@ namespace SIBS.PowerShell.CSV
 
     /// <summary>
     /// Helper class to import single CSV file.
+    /// The parser is a state machine.
     /// </summary>
     internal struct ImportCsvHelper
     {
+        /// <summary>
+        /// The parser state machine states.
+        /// </summary>
+        private enum ParserState
+        {
+            /// <summary>
+            /// Initial state.
+            /// Start header recognition: '#type', W3C or first line header.
+            /// </summary>
+            DetectHeader,
+            /// <summary>
+            /// Parse data record.
+            /// </summary>
+            NextRecord,
+            /// <summary>
+            /// Parse names of columns.
+            /// </summary>
+            ColumnHeader,
+            /// <summary>
+            /// Try parse W3C directives.
+            /// </summary>
+            W3C,
+            /// <summary>
+            /// Rewind if there was a non-W3C header.
+            /// </summary>
+            HeaderBackTrack
+        }
+
+        /// <summary>
+        /// The parser saves the header lines in this buffer in case
+        /// the header turn out to be non-W3C and non-'#type' headers and need to be processed again.
+        /// </summary>
+        private List<string>? _backTrack;
+
+        /// <summary>
+        /// The buffer is for current header line to be processed. After the header is recognized,
+        /// the rest of the parsing is performed character-by-character for performance
+        /// and the buffer is no longer in use.
+        /// </summary>
+        private string? _currentLine;
+
+        /// <summary>
+        /// By default, this parser handles the entire incoming stream.
+        /// If this flag is set, the parser reads only the stream CSV header.
+        /// </summary>
+        private bool _parseHeaderOnly;
+
+        /// <summary>
+        /// Current state of the parser.
+        /// Default state is <see cref="ParserState.DetectHeader"./>
+        /// </summary>
+        private ParserState _state;
+
         #region constructor
 
         /// <summary>
-        /// Reference to cmdlet which is using this helper class.
+        /// Cmdlet which is using this helper class.
         /// </summary>
         private readonly PSCmdlet _cmdlet;
 
@@ -1111,21 +1171,21 @@ namespace SIBS.PowerShell.CSV
         private bool _alreadyWarnedUnspecifiedName = false;
 
         /// <summary>
-        /// Gets reference to header values.
+        /// The reference to header values (column names).
         /// </summary>
-        internal List<string>? Header { get; private set; }
+        private List<string>? _header;
 
         /// <summary>
-        /// Gets ETS type name from the first line / comment in the CSV.
+        /// ETS type name from the first line in the CSV starting with '#Type'.
         /// </summary>
         private string? _typeName;
 
         /// <summary>
-        /// Reader of the csv content.
+        /// The CSV content reader.
         /// </summary>
         private TextReader _textReader;
 
-        // Initial sizes of the value list and the line StringBuilder.
+        // Initial sizes of the value list, the line StringBuilder and current parsed value.
         // Set to reasonable initial sizes based on real log sizes.
         // They may grow beyond these, but this will prevent a few reallocations.
         internal const int ValueCountGuesstimate = 64;
@@ -1138,11 +1198,13 @@ namespace SIBS.PowerShell.CSV
         //internal ImportCsvHelper(PSCmdlet cmdlet, char delimiter, List<string>? header, string? typeName, TextReader streamReader)
         internal ImportCsvHelper(PSCmdlet cmdlet, char delimiter, List<string>? header)
         {
-            ArgumentNullException.ThrowIfNull(cmdlet);
+            //ArgumentNullException.ThrowIfNull(cmdlet);
+            Debug.Assert(cmdlet is not null);
 
             _cmdlet = cmdlet;
             _delimiter = delimiter;
-            Header = header;
+            _header = header;
+            _state = header is null ? ParserState.DetectHeader : ParserState.NextRecord;
             _textReader = null!; // Public methods (Import() and ReadHeader()) have the non-null parameter.
             _values = new(ValueCountGuesstimate);
             _currentValue = new(LineLengthGuesstimate);
@@ -1161,21 +1223,26 @@ namespace SIBS.PowerShell.CSV
 
         private char ReadChar()
         {
-            if (EOF)
-            {
-                throw new InvalidOperationException(CsvCommandStrings.EOFIsReached);
-            }
+            ThrowIfEOF();
 
             int i = _textReader.Read();
             return (char)i;
         }
 
+        private void ThrowIfEOF()
+        {
+            if (EOF)
+            {
+                throw new InvalidOperationException(CsvCommandStrings.EOFIsReached);
+            }
+        }
+
         /// <summary>
         /// Peeks the next character in the stream and returns true if it is same as passed in character.
         /// </summary>
-        /// <param name="c"></param>
-        /// <returns></returns>
-        private readonly bool PeekNextChar(char c)
+        /// <param name="ch">A character to check.</param>
+        /// <returns>true if next character in the stream is <paramref name="ch"/>; otherwise, false.</returns>
+        private readonly bool PeekNextChar(char ch)
         {
             int i = _textReader.Peek();
             if (i == -1)
@@ -1183,7 +1250,7 @@ namespace SIBS.PowerShell.CSV
                 return false;
             }
 
-            return c == (char)i;
+            return ch == (char)i;
         }
 
         /// <summary>
@@ -1195,81 +1262,192 @@ namespace SIBS.PowerShell.CSV
 
         #endregion reading helpers
 
-        internal void ReadHeader(TextReader reader)
+        /// <summary>
+        /// Parses only the CSV header.
+        /// </summary>
+        /// <param name="reader">Input data.</param>
+        /// <returns>CSV header.</returns>
+        public List<string>? ReadHeader(TextReader reader)
         {
             ArgumentNullException.ThrowIfNull(reader);
-            _textReader = reader;
+            _parseHeaderOnly = true;
 
-            // Read #Type record if available
-            if ((_typeName is null) && (!EOF))
-            {
-                _typeName = ReadTypeInformation();
-            }
+            Import(reader);
 
-            //List<string>? _values = new(ValueCountGuesstimate);
-            //StringBuilder? _builder = new(LineLengthGuesstimate);
-            while ((Header is null) && (!EOF))
-            {
-                ParseNextRecord();
-
-                // Trim all trailing blankspaces and delimiters ( single/multiple ).
-                // If there is only one element in the row and if its a blankspace we don't trim it.
-                // A trailing delimiter is represented as a blankspace while being added to result collection
-                // which is getting trimmed along with blankspaces supplied through the CSV in the below loop.
-                while (_values.Count > 1 && _values[_values.Count - 1].Equals(string.Empty))
-                {
-                    _values.RemoveAt(_values.Count - 1);
-                }
-
-                // File starts with '#' and contains '#Fields:' is W3C Extended Log File Format
-                if (_values.Count != 0 && _values[0].StartsWith("#Fields: "))
-                {
-                    _values[0] = _values[0].Substring(9);
-                    Header = _values;
-                }
-                else if (_values.Count != 0 && _values[0].StartsWith('#'))
-                {
-                    // Skip all lines starting with '#'
-                }
-                else
-                {
-                    // This is not W3C Extended Log File Format
-                    // By default first line is Header
-                    Header = _values;
-                }
-            }
-
-            if (Header is not null && Header.Count > 0)
-            {
-                ValidatePropertyNames(Header);
-                Header = new List<string>(Header);
-            }
+            return _header;
         }
 
-        internal void Import(TextReader reader)
+        /// <summary>
+        /// Parses all data from <paramref name="reader"/> and writes results to <see cref="_cmdlet"/> pipeline.
+        /// Retains the state of the parser between calls.
+        /// </summary>
+        /// <param name="reader">Input data.</param>
+        public void Import(TextReader reader)
         {
             ArgumentNullException.ThrowIfNull(reader);
             _textReader = reader;
-
-            ReadHeader(reader);
             var prevalidated = false;
-            //List<string>? _values = new(ValueCountGuesstimate);
-            //StringBuilder _builder = new(LineLengthGuesstimate);
-            while (true)
+
+            while (!EOF)
             {
-                ParseNextRecord();
-                if (_values.Count == 0)
-                    break;
-
-                if (_values.Count == 1 && string.IsNullOrEmpty(_values[0]))
+                switch (_state)
                 {
-                    // skip the blank lines
-                    continue;
-                }
+                    case ParserState.DetectHeader:
+                        // Since we have already tested EOF, we check real char here.
+                        if (!PeekNextChar('#'))
+                        {
+                            _state = ParserState.ColumnHeader;
+                            break;
+                        }
 
-                PSObject result = BuildMshObject(_typeName, Header!, _values, _delimiter, prevalidated);
-                prevalidated = true;
-                _cmdlet.WriteObject(result);
+                        // Since we have already tested EOF, 'temp' is not null here.
+                        string? temp = ReadLine();
+                        Debug.Assert(temp is not null);
+                        if (temp.StartsWith("#Type", StringComparison.OrdinalIgnoreCase))
+                        {
+                            string type = temp.AsSpan().Slice(5).Trim().ToString();
+                            _typeName = type.Length == 0 ? null : type;
+                            _state = ParserState.ColumnHeader;
+                        }
+                        else
+                        {
+                            // W3C Extended Log Format draft defines only 8 types of directives
+                            // but some applications can add proprietary directives
+                            // and add many '#Remarks:' directives.
+                            _backTrack = new(20);
+                            _currentLine = temp;
+                            _state = ParserState.W3C;
+                        }
+
+                        break;
+                    case ParserState.ColumnHeader:
+                        ParseNextRecord();
+
+                        // Trim all trailing blankspaces and delimiters ( single/multiple ).
+                        // If there is only one element in the row and if its a blankspace we don't trim it.
+                        // A trailing delimiter is represented as a blankspace while being added to result collection
+                        // which is getting trimmed along with blankspaces supplied through the CSV in the below loop.
+                        while (_values.Count > 1 && _values[_values.Count - 1].Equals(string.Empty))
+                        {
+                            _values.RemoveAt(_values.Count - 1);
+                        }
+
+                        ValidatePropertyNames(_values);
+                        _header = new(_values);
+
+                        if (_parseHeaderOnly)
+                        {
+                            return;
+                        }
+
+                        _state = ParserState.NextRecord;
+                        break;
+                    case ParserState.NextRecord:
+                        while (!EOF)
+                        {
+                            ParseNextRecord();
+                            if (_values.Count == 0)
+                            {
+                                break;
+                            }
+
+                            if (_values.Count == 1 && string.IsNullOrEmpty(_values[0]))
+                            {
+                                // skip the blank lines
+                                continue;
+                            }
+
+                            PSObject result = BuildMshObject(_typeName, _header!, _values, _delimiter, prevalidated);
+                            prevalidated = true;
+                            _cmdlet.WriteObject(result);
+                        }
+                        break;
+                    case ParserState.W3C:
+                        while (!EOF)
+                        {
+                            // Really _currentLine and _backTrack are never null here.
+                            //ArgumentNullException.ThrowIfNull(_currentLine);
+                            //ArgumentNullException.ThrowIfNull(_backTrack);
+                            Debug.Assert(_currentLine is not null);
+                            Debug.Assert(_backTrack is not null);
+
+                            _backTrack.Add(_currentLine);
+                            const string FieldsPrefix = "#Fields: ";
+                            if (_currentLine.StartsWith(FieldsPrefix))
+                            {
+                                //Headers = parse #Fields
+                                //Delimiter = parse #Fields
+                                //Header = new List<string>(_currentLine.Substring(8).Split(','));
+                                string fields = _currentLine.Substring(FieldsPrefix.Length);
+                                if (fields.Contains(','))
+                                {
+                                    _header = new(fields.Split(',', StringSplitOptions.TrimEntries));
+                                    _delimiter = ',';
+                                }
+                                else if (fields.Contains('\t'))
+                                {
+                                    _header = new(fields.Split('\t', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+                                    _delimiter = '\t';
+                                }
+                                else if (fields.Contains(' '))
+                                {
+                                    _header = new(fields.Split(' ', StringSplitOptions.RemoveEmptyEntries));
+                                    _delimiter = ' ';
+                                }
+                                else
+                                {
+                                    _header = new(fields.Split(_delimiter, StringSplitOptions.TrimEntries));
+                                }
+
+                                ValidatePropertyNames(_header);
+                            }
+                            else
+                            {
+                                if (!W3C.IsW3CDirective(_currentLine))
+                                {
+                                    _state = ParserState.HeaderBackTrack;
+                                    break;
+                                }
+                            }
+
+                            if (PeekNextChar('#'))
+                            {
+                                _currentLine = ReadLine();
+                            }
+                            else
+                            {
+                                _state = ParserState.HeaderBackTrack;
+                                break;
+                            }
+                        }
+                        break;
+                    case ParserState.HeaderBackTrack:
+                        {
+                            // Really _backTrack are never null here.
+                            //ArgumentNullException.ThrowIfNull(_backTrack);
+                            Debug.Assert(_backTrack is not null);
+
+                            _state = ParserState.NextRecord;
+                            if (_header is not null)
+                            {
+                                _backTrack = null;
+                                _currentLine = null;
+                                break;
+                            }
+
+                            // Process Header BackTrack:
+                            //  -parse header record
+                            //  -parse next records
+                            var helper = new ImportCsvHelper(_cmdlet, _delimiter, header: null);
+                            helper._state = ParserState.ColumnHeader;
+                            using var line = new StringReader(string.Join('\n', _backTrack));
+                            helper.Import(line);
+                            _header = helper._header;
+                            _backTrack = null;
+                            _currentLine = null;
+                        }
+                        break;
+                }
             }
         }
 
@@ -1308,30 +1486,6 @@ namespace SIBS.PowerShell.CSV
                     }
                 }
             }
-        }
-
-        /// <summary>
-        /// Read the type information, if present.
-        /// </summary>
-        /// <returns>Type string if present else null.</returns>
-        private string? ReadTypeInformation()
-        {
-            string? type = null;
-            if (PeekNextChar('#'))
-            {
-                string? temp = ReadLine();
-                if (temp is not null && temp.StartsWith("#Type", StringComparison.OrdinalIgnoreCase))
-                {
-                    type = temp.Substring(5);
-                    type = type.Trim();
-                    if (type.Length == 0)
-                    {
-                        type = null;
-                    }
-                }
-            }
-
-            return type;
         }
 
         /// <summary>
@@ -1529,7 +1683,7 @@ namespace SIBS.PowerShell.CSV
         /// <summary>
         /// This function reads the characters till next delimiter and adds them to current.
         /// </summary>
-        /// <param name="current"></param>
+        /// <param name="currentValue">Buffer for the current parsed value.</param>
         /// <param name="endOfRecord">
         /// This is true if end of record is reached
         /// when delimiter is hit. This would be true if delimiter is NewLine.
@@ -1538,7 +1692,7 @@ namespace SIBS.PowerShell.CSV
         /// If this is true, eat the trailing blanks. Note:if there are non
         /// whitespace characters present, then trailing blanks are not consumed.
         /// </param>
-        private void ReadTillNextDelimiter(StringBuilder current, ref bool endOfRecord, bool eatTrailingBlanks)
+        private void ReadTillNextDelimiter(StringBuilder currentValue, ref bool endOfRecord, bool eatTrailingBlanks)
         {
             _currentValueTemp.Clear();
 
@@ -1578,11 +1732,11 @@ namespace SIBS.PowerShell.CSV
             {
                 string s = _currentValueTemp.ToString();
                 s = s.Trim();
-                current.Append(s);
+                currentValue.Append(s);
             }
             else
             {
-                current.Append(_currentValueTemp);
+                currentValue.Append(_currentValueTemp);
             }
         }
 
@@ -1634,6 +1788,18 @@ namespace SIBS.PowerShell.CSV
 
             return result;
         }
+    }
+
+    internal static partial class W3C
+    {
+        // W3C ELF draft doesn't limit a directive name length (standard directive names have length up to 10).
+        // Vendors can use longer custom directives.
+        // The input line can be very long, so we set a reasonable length limit of 64.
+        internal static bool IsW3CDirective(string line)
+            => DirectiveRegex().IsMatch(line.AsSpan(0, Math.Min(line.Length, 64)));
+
+        [GeneratedRegex(@"^#[A-Za-z][A-Za-z0-9_-]*:(?:\s|$)", RegexOptions.CultureInvariant)]
+        private static partial Regex DirectiveRegex();
     }
 
     #endregion ImportHelperConversion

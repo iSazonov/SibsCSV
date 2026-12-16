@@ -10,6 +10,7 @@
         "Dont",
         "errorlevel",
         "exportcsv",
+        "Finalizers",
         "NTRAID",
         "Passthru",
         "prevalidated",
