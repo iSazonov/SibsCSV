@@ -852,7 +852,6 @@ namespace SIBS.PowerShell.CSV
         /// <returns>Converted string.</returns>
         internal void ConvertPropertyNamesCSV(List<string> propertyNames)
         {
-            ArgumentNullException.ThrowIfNull(propertyNames);
             //ArgumentNullException.ThrowIfNull(propertyNames);
             Debug.Assert(propertyNames is not null);
 
